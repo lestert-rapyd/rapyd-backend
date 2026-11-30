@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import handler, {
-  verifyWebhookSignature, verifyWebhook, reducedRaw, customerIdOf, cardIdOf, readRawBody, MAX_WEBHOOK_BYTES,
+  verifyWebhookSignature, verifyWebhook, reducedRaw, storedRaw, customerIdOf, cardIdOf, readRawBody, MAX_WEBHOOK_BYTES,
 } from '../api/webhook.js';
 import { useCleanEnv, fakeReq, fakeRes } from './_helpers.js';
 
@@ -94,6 +94,25 @@ describe('reducedRaw (unverified events)', () => {
     assert.equal(p.data.customer_token, 'cus_1');
     assert.equal(p.data.payment_method, 'card_1');
     assert.equal(p.data.next_action, 'not_applicable');
+  });
+});
+
+describe('storedRaw', () => {
+  useCleanEnv();
+  const event = { id: 'wh_1', type: 'PAYMENT_UPDATED', data: { id: 'payment_1', status: 'ACT', payment_method_data: { last4: '1111' } } };
+  test('an unverified event keeps its full body by default', () => {
+    assert.equal(storedRaw(event, event.data, false), event);
+    assert.equal(storedRaw(event, event.data, false).reduced, undefined);
+  });
+  test('WEBHOOK_REDUCE_UNVERIFIED=true stores the reduced body', () => {
+    process.env.WEBHOOK_REDUCE_UNVERIFIED = 'true';
+    const r = storedRaw(event, event.data, false);
+    assert.equal(r.reduced, true);
+    assert.equal(r.data.payment_method_data, undefined);
+  });
+  test('a verified event is always stored in full', () => {
+    process.env.WEBHOOK_REDUCE_UNVERIFIED = 'true';
+    assert.equal(storedRaw(event, event.data, true), event);
   });
 });
 
