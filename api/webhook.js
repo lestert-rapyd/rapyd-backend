@@ -155,6 +155,17 @@ export function reducedRaw(event = {}, data = {}) {
   return { id: scalar(event.id), type: scalar(event.type), data: keep, reduced: true };
 }
 
+/** The body stored for an event. Unverified events keep their FULL body by
+    default (user, 2026-11-30: "don't reduce webhooks" — the SE needs the
+    whole payload, and sandbox events arrive unverified). They still go to the
+    short-lived whu: list, their record fields are still clipped, and the
+    frontend still confirms them with Retrieve Payment before acting.
+    WEBHOOK_REDUCE_UNVERIFIED=true restores reducedRaw(). */
+export function storedRaw(event, data, trusted) {
+  if (trusted || process.env.WEBHOOK_REDUCE_UNVERIFIED !== 'true') return event;
+  return reducedRaw(event, data);
+}
+
 /** The URL Rapyd signed: WEBHOOK_PUBLIC_URL when set (custom domain / proxy),
     else https://<host><path>. originalUrl because Express strips the mount path. */
 function signedUrl(req) {
@@ -230,7 +241,8 @@ export default async function handler(req, res) {
   const cusId = customerIdOf(data);
   const cardId = cardIdOf(data);
 
-  // Unverified: every field is clipped and `raw` is the reduced body.
+  // Unverified: every record field is clipped; `raw` is the full body unless
+  // WEBHOOK_REDUCE_UNVERIFIED=true (storedRaw).
   const f = trusted ? (v) => v : scalar;
   const record = {
     received_at: Date.now(),
@@ -245,7 +257,7 @@ export default async function handler(req, res) {
     // payouts (PAYOUT_COMPLETED / PAYOUT_FAILED) carry payout_currency instead
     currency: f(data.currency_code || data.currency || data.payout_currency),
     merchant_reference_id: ref,
-    raw: trusted ? event : reducedRaw(event, data),
+    raw: storedRaw(event, data, trusted),
   };
 
   // Strict mode: an unsigned/forged event is acknowledged (so a real Rapyd

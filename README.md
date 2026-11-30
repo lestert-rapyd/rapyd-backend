@@ -78,9 +78,11 @@ signed it). Only `verified` is trustworthy — the frontend confirms anything
 else with Retrieve Payment before acting on it, and also requires
 `verified_env` to match the payment's environment and the event's payment id
 to match the payment it is watching (anyone can make a sandbox MID sign an
-event for a reference of their choosing). Unverified events are stored
-reduced (no raw body, clipped fields) for 10 minutes in a separate list, so
-forged POSTs can't evict verified ones; webhook bodies are capped at 64 KB.
+event for a reference of their choosing). Unverified events are stored for
+10 minutes in a separate list, so forged POSTs can't evict verified ones;
+their record fields are clipped but the full body is kept (set
+`WEBHOOK_REDUCE_UNVERIFIED=true` to keep only a reduced body). Webhook bodies
+are capped at 64 KB.
 
 ## Configuration
 
@@ -88,6 +90,7 @@ All environment variables are documented in [`.env.example`](.env.example):
 per-profile sandbox keys and wallets, live keys, `PAYBRIDGE_LIVE_TOKEN`,
 `PAYBRIDGE_ADMIN_TOKEN`,
 `LIVE_MAX_AMOUNT`, `ALLOWED_ORIGINS`, `WEBHOOK_REQUIRE_SIGNATURE`,
+`WEBHOOK_REDUCE_UNVERIFIED`,
 `WEBHOOK_PUBLIC_URL`, the KV store and `PORT`. `./set-vercel-env.sh` pushes
 the ones present in `.env` to Vercel without printing values.
 
