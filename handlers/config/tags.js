@@ -26,58 +26,70 @@ export const HISTORY_MAX = 20;
 const LOCK_MS = 5000;
 const EMPTY = Object.freeze({ version: 0, updatedAt: null, updatedBy: null, note: '', slots: {} });
 
+/* One versioned config doc in KV: its key, history list and lock, what to
+   return when nothing is published, and its name in a conflict message.
+   publishDoc()/readDoc()/readHistoryOf() take one, so the engine room editor
+   (handlers/config/engine.js) shares the lock / 409 / history logic. */
+export const TAGS_STORE = Object.freeze({ key: KEY, historyKey: HISTORY_KEY, lockKey: LOCK_KEY, empty: EMPTY, name: 'Tags' });
+
 const parse = (s) => {
   if (typeof s !== 'string') return null;
   try { const v = JSON.parse(s); return v && typeof v === 'object' ? v : null; } catch { return null; }
 };
-const meta = (c) => ({ version: c.version, updatedAt: c.updatedAt, updatedBy: c.updatedBy, note: c.note || '' });
+export const meta = (c) => ({ version: c.version, updatedAt: c.updatedAt, updatedBy: c.updatedBy, note: c.note || '' });
 
-function requireAdmin(req) {
+export function requireAdmin(req) {
   const g = adminGate(req);
   if (g) throw new HttpError(g.status, { error: g.error, message: g.message });
 }
-function requireKv() {
+export function requireKv() {
   if (!kvConfigured()) throw new HttpError(503, { error: 'KV_NOT_CONFIGURED', message: 'No KV store is connected to this backend.' });
 }
 
-export async function readCurrent() {
-  const c = parse(await kv(['GET', KEY]));
-  return c && Number.isInteger(c.version) ? c : { ...EMPTY };
+export async function readDoc(store) {
+  const c = parse(await kv(['GET', store.key]));
+  return c && Number.isInteger(c.version) ? c : { ...store.empty };
 }
+export const readCurrent = () => readDoc(TAGS_STORE);
 
-/** Publish `slots` on top of `baseVersion`. Throws 409 on a stale base or a held lock. */
-export async function publish({ baseVersion, slots, updatedBy, note }) {
+/** Publish `data` (spread into the doc) on top of `baseVersion`. Throws 409 on a stale base or a held lock. */
+export async function publishDoc(store, { baseVersion, data, updatedBy, note }) {
   const owner = crypto.randomUUID();
-  const got = await kv(['SET', LOCK_KEY, owner, 'NX', 'PX', String(LOCK_MS)]);
+  const got = await kv(['SET', store.lockKey, owner, 'NX', 'PX', String(LOCK_MS)]);
   if (got !== 'OK') throw new HttpError(409, { error: 'BUSY', message: 'Another publish is in progress — try again.' });
   try {
-    const cur = await readCurrent();
+    const cur = await readDoc(store);
     if (cur.version !== baseVersion) {
       throw new HttpError(409, {
         error: 'VERSION_CONFLICT',
-        message: `Tags were published as v${cur.version} since you started editing v${baseVersion}.`,
+        message: `${store.name} were published as v${cur.version} since you started editing v${baseVersion}.`,
         current: meta(cur),
       });
     }
-    const next = { version: cur.version + 1, updatedAt: new Date().toISOString(), updatedBy, note, slots };
+    const next = { version: cur.version + 1, updatedAt: new Date().toISOString(), updatedBy, note, ...data };
     if (cur.version > 0) {
-      await kv(['LPUSH', HISTORY_KEY, JSON.stringify(cur)]);
-      await kv(['LTRIM', HISTORY_KEY, '0', String(HISTORY_MAX - 1)]);
+      await kv(['LPUSH', store.historyKey, JSON.stringify(cur)]);
+      await kv(['LTRIM', store.historyKey, '0', String(HISTORY_MAX - 1)]);
     }
-    await kv(['SET', KEY, JSON.stringify(next)]);
+    await kv(['SET', store.key, JSON.stringify(next)]);
     return next;
   } finally {
     // Release only our own lock (it may have expired and been retaken).
-    try { if ((await kv(['GET', LOCK_KEY])) === owner) await kv(['DEL', LOCK_KEY]); } catch { /* expires anyway */ }
+    try { if ((await kv(['GET', store.lockKey])) === owner) await kv(['DEL', store.lockKey]); } catch { /* expires anyway */ }
   }
 }
 
-async function readHistory() {
-  const list = await kv(['LRANGE', HISTORY_KEY, '0', String(HISTORY_MAX - 1)]);
+/** Publish tag `slots` on top of `baseVersion`. */
+export const publish = ({ baseVersion, slots, updatedBy, note }) =>
+  publishDoc(TAGS_STORE, { baseVersion, data: { slots }, updatedBy, note });
+
+export async function readHistoryOf(store) {
+  const list = await kv(['LRANGE', store.historyKey, '0', String(HISTORY_MAX - 1)]);
   return (Array.isArray(list) ? list : []).map(parse).filter((c) => c && Number.isInteger(c.version));
 }
+const readHistory = () => readHistoryOf(TAGS_STORE);
 
-function baseVersionOf(body) {
+export function baseVersionOf(body) {
   const v = body.baseVersion;
   if (!Number.isInteger(v) || v < 0) throw new HttpError(400, { error: 'INVALID_BASE_VERSION', message: 'baseVersion must be the version you edited (0 if none was published).' });
   return v;
