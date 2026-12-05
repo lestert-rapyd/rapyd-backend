@@ -123,10 +123,11 @@ Live requests use real merchant keys, so the server enforces:
   `RAPYD_LIVE_EWALLETS`), and no raw card (`beneficiary.card_number` →
   `LIVE_RAW_CARD_FORBIDDEN`) — a live payout can only target a saved
   `card_***`. A live card-eligibility check likewise takes only `card_id` +
-  `transaction_type` (`card_number` → `LIVE_RAW_CARD_FORBIDDEN`). A live
-  confirm takes only the payout `id`. Complete Payout is a sandbox
-  simulation and never runs live: even with the flag on it answers
-  `403 SANDBOX_ONLY`.
+  `transaction_type` (`card_number` → `LIVE_RAW_CARD_FORBIDDEN`). Live
+  confirm is refused even with the flag on (`400 LIVE_FIELD_NOT_ALLOWED`, no
+  allowlist): the id alone cannot prove the payout is under the cap.
+  Complete Payout is a sandbox simulation and never runs live: even with
+  the flag on it answers `403 SANDBOX_ONLY`.
 
 ## Payouts (sandbox)
 

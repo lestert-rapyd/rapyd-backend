@@ -380,7 +380,7 @@ describe('confirm and complete payout', () => {
     assert.equal(ok.body.error, 'MISSING_KEYS');
   });
 
-  test('confirm, live: off without the flag; with it, gate and closed allowlist apply', async () => {
+  test('confirm, live: off without the flag; with it, gate then refused (no allowlist)', async () => {
     process.env.PAYBRIDGE_LIVE_TOKEN = LIVE_TOKEN;
     const off = await post(confirmPayout, { env: 'live', id: 'payout_abc' }, live);
     assert.equal(off.statusCode, 403);
@@ -390,9 +390,9 @@ describe('confirm and complete payout', () => {
     assert.equal((await post(confirmPayout, { env: 'live', id: 'payout_abc' }, { 'x-paybridge-live-token': 'nope' })).statusCode, 401);
     const extra = await post(confirmPayout, { env: 'live', id: 'payout_abc', ewallet: 'ewallet_x' }, live);
     assert.equal(extra.body.error, 'LIVE_FIELD_NOT_ALLOWED');
-    const ok = await post(confirmPayout, { env: 'live', id: 'payout_abc' }, live);
-    assert.equal(ok.statusCode, 500);
-    assert.equal(ok.body.error, 'MISSING_KEYS');
+    const bare = await post(confirmPayout, { env: 'live', id: 'payout_abc' }, live);
+    assert.equal(bare.statusCode, 400);
+    assert.equal(bare.body.error, 'LIVE_FIELD_NOT_ALLOWED');
   });
 
   test('complete, sandbox: validates id, amount and body; valid → MISSING_KEYS', async () => {
@@ -414,9 +414,9 @@ describe('confirm and complete payout', () => {
     assert.equal(LIVE_ALLOWED_FIELDS['complete-payout'], undefined, 'no live allowlist: fails closed');
   });
 
-  test('confirm allowlist is empty (id rides in the path)', () => {
-    assert.deepEqual(LIVE_ALLOWED_FIELDS['confirm-payout'], []);
-    assert.equal(liveGuardError('confirm-payout', {}), null);
+  test('confirm has no live allowlist: fails closed (id cannot prove the cap)', () => {
+    assert.equal(LIVE_ALLOWED_FIELDS['confirm-payout'], undefined);
+    assert.equal(liveGuardError('confirm-payout', {}).error, 'LIVE_FIELD_NOT_ALLOWED');
     assert.equal(liveGuardError('confirm-payout', { payout_amount: '1' }).error, 'LIVE_FIELD_NOT_ALLOWED');
   });
 });

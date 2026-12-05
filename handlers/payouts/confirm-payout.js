@@ -6,9 +6,11 @@
 // window Rapyd answers 400 ERROR_PAYOUT_RATE_EXPIRED (passed through).
 // Docs: https://docs.rapyd.net/en/confirm-payout-with-fx.html
 //
-// Live: refused outright unless LIVE_PAYOUTS_ENABLED=true (403
-// LIVE_PAYOUTS_DISABLED — default off), then the usual live gate. Nothing
-// but the payout id is accepted; Rapyd gets an empty body.
+// Live: refused. 403 LIVE_PAYOUTS_DISABLED while LIVE_PAYOUTS_ENABLED is
+// off (default); with it on, the live gate runs and then 400
+// LIVE_FIELD_NOT_ALLOWED — 'confirm-payout' has no live allowlist, because
+// the id alone cannot prove the payout is under LIVE_MAX_AMOUNT. Sandbox
+// takes only the payout id; Rapyd gets an empty body.
 
 import {
   applyCors, methodNotAllowed, readJsonBody, resolveEnv, cleanBody, assertLive,

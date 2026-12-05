@@ -121,7 +121,10 @@ export function confirmPayoutPath(id) {
 /**
  * POST /v1/payouts/complete/{payout}/{amount} — SANDBOX ONLY: simulates the
  * beneficiary side finishing the payout (e.g. a gb_local_bank payout, 4.3).
- * The amount is the payout amount, as a plain decimal.
+ * The amount is the payout amount, as a plain decimal. Callers should pass
+ * payout_amount exactly as Rapyd returned it (string or number), with no
+ * arithmetic on it: a float like 0.1 + 0.2 stringifies to
+ * '0.30000000000000004' and is refused as INVALID_AMOUNT.
  * @returns {{ path: string } | { error: string, message: string }}
  */
 export function completePayoutPath(id, amount) {
