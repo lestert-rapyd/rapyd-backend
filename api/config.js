@@ -1,17 +1,23 @@
-// /api/config?op=tags|tags-history|tags-rollback|whoami
+// /api/config?op=tags|tags-history|tags-rollback|engine|engine-history|engine-rollback|whoami
 // ONE serverless function for the demo's admin-editable config (the Vercel
 // Hobby plan's 12-function cap — 10 used with this one). The Tag Studio
 // reads/publishes the engine-room pill config here; see
-// handlers/config/tags.js. Callers use the ?op= URL directly, here and on
+// handlers/config/tags.js. The engine room editor (S5) reads/publishes its
+// per-environment criteria + webhooks doc via op=engine; see
+// handlers/config/engine.js. Callers use the ?op= URL directly, here and on
 // the local Express server, so no vercel.json rewrite is needed.
 
 import { applyCors, methodNotAllowed } from '../utils/http.js';
 import { tags, tagsHistory, tagsRollback, whoami } from '../handlers/config/tags.js';
+import { engine, engineHistory, engineRollback } from '../handlers/config/engine.js';
 
 const OPS = {
   tags: { methods: ['GET', 'PUT'], run: tags },
   'tags-history': { methods: ['GET'], run: tagsHistory },
   'tags-rollback': { methods: ['POST'], run: tagsRollback },
+  engine: { methods: ['GET', 'PUT'], run: engine },
+  'engine-history': { methods: ['GET'], run: engineHistory },
+  'engine-rollback': { methods: ['POST'], run: engineRollback },
   whoami: { methods: ['GET'], run: whoami },
 };
 
