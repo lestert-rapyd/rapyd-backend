@@ -74,6 +74,11 @@ export const LIVE_ALLOWED_FIELDS = {
   // card_number is refused by hasRawCard() before the allowlist is read.
   // No amount: the call moves no money (and is not capped).
   'card-eligibility': ['card_id', 'transaction_type'],
+  // POST /api/confirm-payout: the payout id is in the path and Rapyd gets
+  // an empty body, so nothing else is allowed (the amount was capped at
+  // create). No entry for 'complete-payout': it is sandbox-only and refuses
+  // live before any guard runs.
+  'confirm-payout': [],
 };
 
 /* Which body field carries the capped amount, per endpoint. */

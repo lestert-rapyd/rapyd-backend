@@ -23,11 +23,13 @@ forward it to Rapyd. Deployed as Vercel serverless functions (`api/*.js`);
 | GET | `/api/get-fx-rate?buy_currency=…&sell_currency=…` | `GET /v1/fx_rates` |
 | POST | `/api/create-payout` | `POST /v1/payouts` (merchant-site Withdraw — a card payout) |
 | GET | `/api/retrieve-payout?id=payout_…` | `GET /v1/payouts/{id}` |
+| POST | `/api/confirm-payout` `{ id }` | `POST /v1/payouts/confirm/{id}` (accept the FX quote of a `confirm_automatically: false` payout) |
+| POST | `/api/complete-payout` `{ id, amount }` | `POST /v1/payouts/complete/{id}/{amount}` — **sandbox only**, live → `403` |
 | GET | `/api/payout-required-fields?payout_method_type=…&sender_country=…&sender_currency=…&beneficiary_country=…&payout_currency=…&sender_entity_type=…&beneficiary_entity_type=…&payout_amount=…` | `GET /v1/payout_methods/{type}/required_fields` |
 | GET | `/api/payout-method-types?category=card&beneficiary_country=…&payout_currency=…` | `GET /v1/payout_method_types` |
 | POST | `/api/payout-card-eligibility` | `POST /v1/cards/eligibility` (Withdraw step 1 — issuer country + billing currency) |
 
-The five payout routes are one Vercel function: `vercel.json` rewrites them onto
+The payout routes are one Vercel function: `vercel.json` rewrites them onto
 `api/payouts.js?op=…`, which dispatches to `handlers/payouts/*.js` (the Hobby
 plan allows 12 functions per deployment, and every file under `api/` is one).
 The six customer routes are one function the same way: `api/customers.js?op=…`
@@ -113,21 +115,25 @@ Live requests use real merchant keys, so the server enforces:
 - **Field allowlist.** Top-level fields outside the per-endpoint list in
   `utils/live-guards.js` → `400 LIVE_FIELD_NOT_ALLOWED` (with `fields`).
 - **Payouts off unless opted in.** Payouts send money OUT of the merchant's
-  wallet, so every payout endpoint (create, retrieve, required fields, method
-  types, card eligibility) answers live requests with `403 LIVE_PAYOUTS_DISABLED` unless
+  wallet, so every payout endpoint (create, retrieve, confirm, complete,
+  required fields, method types, card eligibility) answers live requests with `403 LIVE_PAYOUTS_DISABLED` unless
   `LIVE_PAYOUTS_ENABLED=true` is set — **default off**. With it on, the gate,
   allowlist and cap above still apply: `payout_amount ≤ LIVE_MAX_AMOUNT`,
   no `sender_amount` / `ewallet` (the source wallet is injected from
   `RAPYD_LIVE_EWALLETS`), and no raw card (`beneficiary.card_number` →
   `LIVE_RAW_CARD_FORBIDDEN`) — a live payout can only target a saved
   `card_***`. A live card-eligibility check likewise takes only `card_id` +
-  `transaction_type` (`card_number` → `LIVE_RAW_CARD_FORBIDDEN`).
+  `transaction_type` (`card_number` → `LIVE_RAW_CARD_FORBIDDEN`). A live
+  confirm takes only the payout `id`. Complete Payout is a sandbox
+  simulation and never runs live: even with the flag on it answers
+  `403 SANDBOX_ONLY`.
 
 ## Payouts (sandbox)
 
 `/api/create-payout` validates the body's shape (`utils/payouts.js
 payoutBodyProblem`: positive `payout_amount`, `<cc>_…` method type whose prefix
-matches `beneficiary_country`, ISO codes, `individual`/`company`,
+matches `beneficiary_country` (country-less `xx_…` types such as
+`xx_stablecoin_ewallet` are exempt), ISO codes, `individual`/`company`,
 `merchant_reference_id` ≤ 45 chars — Rapyd's payout limit) and injects the
 profile's wallet as `ewallet` when the caller sent none; no wallet configured →
 `400 MISSING_EWALLET`. The source wallet must hold funds in the payout currency:

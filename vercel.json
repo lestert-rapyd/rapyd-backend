@@ -9,6 +9,14 @@
       "destination": "/api/payouts?op=retrieve"
     },
     {
+      "source": "/api/confirm-payout",
+      "destination": "/api/payouts?op=confirm"
+    },
+    {
+      "source": "/api/complete-payout",
+      "destination": "/api/payouts?op=complete"
+    },
+    {
       "source": "/api/payout-method-types",
       "destination": "/api/payouts?op=method_types"
     },

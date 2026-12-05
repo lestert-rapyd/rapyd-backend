@@ -7,6 +7,8 @@ import dotenv from 'dotenv';
 
 import cardEligibility from './handlers/payouts/card-eligibility.js';
 import createCheckoutSession from './api/create-checkout-session.js';
+import completePayout from './handlers/payouts/complete-payout.js';
+import confirmPayout from './handlers/payouts/confirm-payout.js';
 import addCustomerPaymentMethod from './handlers/customers/add-payment-method.js';
 import createCardTokenPage from './handlers/customers/card-token-page.js';
 import createCustomer from './handlers/customers/create-customer.js';
@@ -42,6 +44,8 @@ app.use(express.json());
 
 app.use('/api/add-customer-payment-method', addCustomerPaymentMethod);
 app.use('/api/create-card-token-page', createCardTokenPage);
+app.use('/api/complete-payout', completePayout);
+app.use('/api/confirm-payout', confirmPayout);
 app.use('/api/create-checkout-session', createCheckoutSession);
 app.use('/api/create-customer', createCustomer);
 app.use('/api/create-direct-payment', createDirectPayment);
