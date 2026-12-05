@@ -16,6 +16,7 @@ forward it to Rapyd. Deployed as Vercel serverless functions (`api/*.js`);
 | POST | `/api/create-customer` | `POST /v1/customers` |
 | GET | `/api/retrieve-payment?id=payment_…` | `GET /v1/payments/{id}` |
 | GET | `/api/retrieve-customer?id=cus_…` | `GET /v1/customers/{id}` |
+| POST | `/api/update-customer` | `POST /v1/customers/{id}` (set `default_payment_method` to a saved `card_…` — sandbox only) |
 | GET | `/api/list-customer-payment-methods?customer=cus_…` | `GET /v1/customers/{id}/payment_methods?category=card` |
 | POST | `/api/add-customer-payment-method` | `POST /v1/customers/{id}/payment_methods` (add a card with external 3DS — sandbox only) |
 | POST | `/api/create-card-token-page` | `POST /v1/hosted/collect/card` (Hosted Tokenisation Page — add a card, no card data at the merchant) |
@@ -29,7 +30,7 @@ forward it to Rapyd. Deployed as Vercel serverless functions (`api/*.js`);
 The five payout routes are one Vercel function: `vercel.json` rewrites them onto
 `api/payouts.js?op=…`, which dispatches to `handlers/payouts/*.js` (the Hobby
 plan allows 12 functions per deployment, and every file under `api/` is one).
-The five customer routes are one function the same way: `api/customers.js?op=…`
+The six customer routes are one function the same way: `api/customers.js?op=…`
 dispatches to `handlers/customers/*.js`.
 `server.js` mounts the handlers directly, so local runs need no rewrite.
 | POST | `/api/webhook` | Rapyd → us: verifies the signature, files the event in KV |

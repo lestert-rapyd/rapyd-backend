@@ -63,7 +63,8 @@ export const LIVE_ALLOWED_FIELDS = {
   // paybridge/js/site/add-card.js htpBody — the Hosted Tokenisation Page
   // carries no card data and no amount. Deliberately NO allowlist for
   // 'add-customer-payment-method': it carries a raw card (external-3DS add
-  // card), so live refuses it outright (fail closed).
+  // card), so live refuses it outright (fail closed). Likewise NO allowlist
+  // for 'update-customer' (default card) yet: refused in live (decision 12).
   'create-card-token-page': [
     'customer', 'country', 'currency', 'language', 'cancel_url', 'complete_url',
     'complete_payment_url', 'error_payment_url', 'page_expiration', 'card_fields',

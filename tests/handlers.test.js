@@ -11,6 +11,7 @@ import retrievePayment from '../api/retrieve-payment.js';
 import retrieveCustomer from '../handlers/customers/retrieve-customer.js';
 import listCustomerPaymentMethods from '../handlers/customers/list-customer-payment-methods.js';
 import addCustomerPaymentMethod from '../handlers/customers/add-payment-method.js';
+import updateCustomer from '../handlers/customers/update-customer.js';
 import createCardTokenPage from '../handlers/customers/card-token-page.js';
 import customersApi from '../api/customers.js';
 import getFxRate from '../api/get-fx-rate.js';
@@ -103,6 +104,31 @@ describe('POST proxies', () => {
     assert.equal(lv.body.error, 'LIVE_RAW_CARD_FORBIDDEN');
   });
 
+  test('update-customer: cus_ and card_ ids required; sandbox stops at MISSING_KEYS; refused in live (no allowlist)', async () => {
+    const pre = await run(updateCustomer, { method: 'OPTIONS' });
+    assert.equal(pre.statusCode, 204);
+    assert.equal(pre.headers['access-control-allow-methods'], 'POST, OPTIONS');
+    assert.equal((await run(updateCustomer, { method: 'GET' })).statusCode, 405);
+    const card = 'card_9f1c77ab';
+    const badCus = await run(updateCustomer, { method: 'POST', body: { customer: 'nope', default_payment_method: card } });
+    assert.equal(badCus.statusCode, 400);
+    assert.equal(badCus.body.error, 'INVALID_ID');
+    for (const dpm of [undefined, '', 'pm_abc', 'card_', { id: card }]) {
+      const bad = await run(updateCustomer, { method: 'POST', body: { customer: 'cus_abc', default_payment_method: dpm } });
+      assert.equal(bad.statusCode, 400);
+      assert.equal(bad.body.error, 'INVALID_ID');
+    }
+    const ok = await run(updateCustomer, { method: 'POST', body: { profile: 'SC1', customer: 'cus_abc', default_payment_method: card } });
+    assert.equal(ok.statusCode, 500);
+    assert.equal(ok.body.error, 'MISSING_KEYS');
+    const off = await run(updateCustomer, { method: 'POST', headers: live, body: { env: 'live', customer: 'cus_abc', default_payment_method: card } });
+    assert.equal(off.body.error, 'LIVE_DISABLED');
+    process.env.PAYBRIDGE_LIVE_TOKEN = LIVE_TOKEN;
+    const lv = await run(updateCustomer, { method: 'POST', headers: live, body: { env: 'live', customer: 'cus_abc', default_payment_method: card } });
+    assert.equal(lv.statusCode, 400);
+    assert.equal(lv.body.error, 'LIVE_FIELD_NOT_ALLOWED');
+  });
+
   test('create-card-token-page: allowlisted in live, stops at MISSING_KEYS', async () => {
     process.env.PAYBRIDGE_LIVE_TOKEN = LIVE_TOKEN;
     const ok = await run(createCardTokenPage, { method: 'POST', headers: live, body: {
@@ -116,6 +142,12 @@ describe('POST proxies', () => {
   test('api/customers dispatches by op; unknown op → 404', async () => {
     assert.equal((await run(customersApi, { method: 'POST', query: { op: 'nope' } })).statusCode, 404);
     assert.equal((await run(customersApi, { query: { op: 'retrieve', id: 'nope' } })).statusCode, 400);
+    const upd = await run(customersApi, { method: 'POST', query: { op: 'update' }, body: { customer: 'nope' } });
+    assert.equal(upd.statusCode, 400);
+    assert.equal(upd.body.error, 'INVALID_ID');
+    const pre = await run(customersApi, { method: 'OPTIONS', query: { op: 'update' } });
+    assert.equal(pre.statusCode, 204);
+    assert.match(pre.headers['access-control-allow-methods'], /POST/);
   });
 
   test('non-object body → 400 INVALID_BODY', async () => {

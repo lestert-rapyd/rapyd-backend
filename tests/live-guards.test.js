@@ -154,6 +154,12 @@ describe('liveGuardError', () => {
     assert.deepEqual(liveGuardError('create-customer', { ...customer, env: 'live' }).fields, ['env']);
   });
 
+  test('update-customer has no live allowlist: fails closed (decision 12)', () => {
+    const g = liveGuardError('update-customer', { default_payment_method: 'card_abc' });
+    assert.equal(g.status, 400);
+    assert.equal(g.error, 'LIVE_FIELD_NOT_ALLOWED');
+  });
+
   test('unknown endpoint fails closed', () => {
     assert.equal(liveGuardError('nope', {}).error, 'LIVE_FIELD_NOT_ALLOWED');
   });

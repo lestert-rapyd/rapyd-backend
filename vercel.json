@@ -29,6 +29,10 @@
       "destination": "/api/customers?op=retrieve"
     },
     {
+      "source": "/api/update-customer",
+      "destination": "/api/customers?op=update"
+    },
+    {
       "source": "/api/list-customer-payment-methods",
       "destination": "/api/customers?op=list_payment_methods"
     },
