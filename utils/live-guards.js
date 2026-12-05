@@ -74,6 +74,13 @@ export const LIVE_ALLOWED_FIELDS = {
   // card_number is refused by hasRawCard() before the allowlist is read.
   // No amount: the call moves no money (and is not capped).
   'card-eligibility': ['card_id', 'transaction_type'],
+  // Deliberately NO entry for 'confirm-payout': confirming is the step that
+  // releases the money, and the id alone says nothing about the amount — a
+  // payout made by another system on the same live account could be
+  // uncapped. Live confirm fails closed (LIVE_FIELD_NOT_ALLOWED). To allow
+  // it later, retrieve the payout first and refuse unless
+  // payout_amount <= liveMaxAmount(). No entry for 'complete-payout'
+  // either: it is sandbox-only and refuses live before any guard runs.
 };
 
 /* Which body field carries the capped amount, per endpoint. */

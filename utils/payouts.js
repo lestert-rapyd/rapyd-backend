@@ -1,11 +1,14 @@
 /* ── Payout helpers ────────────────────────────────────────────
-   Shared by the five payout proxies (create-payout, retrieve-payout,
-   payout-required-fields, payout-method-types, card-eligibility). Pure apart from reading
+   Shared by the payout proxies (create-payout, retrieve-payout,
+   confirm-payout, complete-payout, payout-required-fields,
+   payout-method-types, card-eligibility). Pure apart from reading
    LIVE_PAYOUTS_ENABLED, so tests/payouts.test.js exercises them directly.
 
    Rapyd references (field names confirmed on these pages):
      Create Payout                 https://docs.rapyd.net/en/create-payout.html
      Retrieve Payout               https://docs.rapyd.net/en/retrieve-payout.html
+     Confirm Payout with FX        https://docs.rapyd.net/en/confirm-payout-with-fx.html
+     Complete Payout (sandbox)     https://docs.rapyd.net/en/complete-payout.html
      Get Payout Required Fields    https://docs.rapyd.net/en/get-payout-required-fields.html
      List Payout Method Types      https://docs.rapyd.net/en/list-payout-method-types.html
      Card payouts (guide)          https://docs.rapyd.net/en/card-payout.html
@@ -22,6 +25,8 @@ export const ENTITY_TYPES = ['individual', 'company'];
 // <country>_<method> — e.g. us_visa_card, us_debit_visa_card, at_sepa_bank.
 export const PAYOUT_METHOD_TYPE = /^[a-z]{2}_[a-z0-9_]{2,60}$/;
 export const PAYOUT_ID = /^payout_[a-f0-9]+$/i;
+// Country-less payout method types (xx_stablecoin_ewallet) carry this prefix.
+export const GLOBAL_METHOD_PREFIX = 'xx';
 export const PAYOUT_CATEGORIES = ['bank', 'card', 'cash', 'ewallet', 'rapyd_ewallet'];
 // Create Payout: merchant_reference_id is limited to 45 characters (stricter
 // than payments) — the frontend's wd_… references are ~33.
@@ -68,8 +73,11 @@ export function payoutBodyProblem(b = {}) {
   for (const k of ['beneficiary_country', 'sender_country']) {
     if (typeof b[k] !== 'string' || !COUNTRY.test(b[k])) return { error: 'INVALID_COUNTRY', message: `${k} must be an ISO 3166-1 alpha-2 code.` };
   }
-  // The method type's two-letter prefix must match the beneficiary country (Create Payout).
-  if (b.payout_method_type.slice(0, 2) !== b.beneficiary_country.toLowerCase()) {
+  // The method type's two-letter prefix must match the beneficiary country
+  // (Create Payout) — except xx_, Rapyd's prefix for country-less types such
+  // as xx_stablecoin_ewallet (4.2), which pay out to any beneficiary country.
+  const prefix = b.payout_method_type.slice(0, 2);
+  if (prefix !== GLOBAL_METHOD_PREFIX && prefix !== b.beneficiary_country.toLowerCase()) {
     return { error: 'INVALID_PAYOUT_METHOD_TYPE', message: 'payout_method_type prefix must match beneficiary_country.' };
   }
   for (const k of ['beneficiary_entity_type', 'sender_entity_type']) {
@@ -92,6 +100,40 @@ export function payoutBodyProblem(b = {}) {
     return { error: 'INVALID_BODY', message: 'confirm_automatically must be a boolean.' };
   }
   return null;
+}
+
+/* ── Confirm / complete ─────────────────────────────────────
+   Both act on an existing payout; the payout id (and, for complete, the
+   amount) go in the PATH, which is signed as-is — so each is checked
+   against a closed charset first and nothing needs percent-encoding. */
+const PLAIN_AMOUNT = /^\d{1,12}(\.\d{1,4})?$/;
+
+/**
+ * POST /v1/payouts/confirm/{payout} — accepts the FX quote on a payout
+ * created with confirm_automatically: false (status Confirmation → Pending).
+ * @returns {{ path: string } | { error: string, message: string }}
+ */
+export function confirmPayoutPath(id) {
+  if (typeof id !== 'string' || !PAYOUT_ID.test(id)) return { error: 'INVALID_ID', message: 'Missing or invalid payout id' };
+  return { path: `/v1/payouts/confirm/${id}` };
+}
+
+/**
+ * POST /v1/payouts/complete/{payout}/{amount} — SANDBOX ONLY: simulates the
+ * beneficiary side finishing the payout (e.g. a gb_local_bank payout, 4.3).
+ * The amount is the payout amount, as a plain decimal. Callers should pass
+ * payout_amount exactly as Rapyd returned it (string or number), with no
+ * arithmetic on it: a float like 0.1 + 0.2 stringifies to
+ * '0.30000000000000004' and is refused as INVALID_AMOUNT.
+ * @returns {{ path: string } | { error: string, message: string }}
+ */
+export function completePayoutPath(id, amount) {
+  if (typeof id !== 'string' || !PAYOUT_ID.test(id)) return { error: 'INVALID_ID', message: 'Missing or invalid payout id' };
+  const a = typeof amount === 'number' && Number.isFinite(amount) ? String(amount) : amount;
+  if (typeof a !== 'string' || !PLAIN_AMOUNT.test(a.trim()) || !(Number(a) > 0)) {
+    return { error: 'INVALID_AMOUNT', message: 'amount must be a positive decimal (the payout amount).' };
+  }
+  return { path: `/v1/payouts/complete/${id}/${a.trim()}` };
 }
 
 /* ── Card eligibility ─────────────────────────────────────

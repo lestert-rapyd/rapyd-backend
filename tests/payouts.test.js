@@ -8,8 +8,13 @@ import retrievePayout from '../handlers/payouts/retrieve-payout.js';
 import payoutRequiredFields from '../handlers/payouts/payout-required-fields.js';
 import payoutMethodTypes from '../handlers/payouts/payout-method-types.js';
 import cardEligibility from '../handlers/payouts/card-eligibility.js';
+import confirmPayout from '../handlers/payouts/confirm-payout.js';
+import completePayout from '../handlers/payouts/complete-payout.js';
 import payouts from '../api/payouts.js';
-import { payoutBodyProblem, requiredFieldsPath, methodTypesPath, assertPayoutsAllowed, eligibilityBodyProblem } from '../utils/payouts.js';
+import {
+  payoutBodyProblem, requiredFieldsPath, methodTypesPath, assertPayoutsAllowed, eligibilityBodyProblem,
+  confirmPayoutPath, completePayoutPath,
+} from '../utils/payouts.js';
 import { liveGuardError, hasRawCard, livePayoutsEnabled, LIVE_ALLOWED_FIELDS } from '../utils/live-guards.js';
 import { useCleanEnv, fakeReq, fakeRes, LIVE_TOKEN } from './_helpers.js';
 
@@ -62,6 +67,21 @@ describe('payoutBodyProblem', () => {
   test('method type shape and country prefix', () => {
     assert.equal(payoutBodyProblem({ ...tokenBody(), payout_method_type: 'US_VISA' }).error, 'INVALID_PAYOUT_METHOD_TYPE');
     assert.equal(payoutBodyProblem({ ...tokenBody(), payout_method_type: 'gb_visa_card' }).error, 'INVALID_PAYOUT_METHOD_TYPE');
+  });
+
+  test('xx_ (country-less) method types skip the country-prefix rule', () => {
+    // 4.2 stablecoin payout (canvas U25-Tech): USDC out, awaiting confirm.
+    const stable = {
+      ...tokenBody(), payout_method_type: 'xx_stablecoin_ewallet', payout_currency: 'USDC',
+      sender_currency: 'GBP', sender_country: 'GB', beneficiary_country: 'GB', confirm_automatically: false,
+      beneficiary: { crypto_wallet_address: '0xabc', crypto_wallet_protocol: 'POLYGON', first_name: 'J', last_name: 'T' },
+    };
+    assert.equal(payoutBodyProblem(stable), null);
+    assert.equal(payoutBodyProblem({ ...stable, beneficiary_country: 'US' }), null);
+    assert.equal(payoutBodyProblem({ ...stable, beneficiary_country: 'XX' }), null);
+    // Only the exact xx prefix is exempt; a real country prefix still must match.
+    assert.equal(payoutBodyProblem({ ...tokenBody(), payout_method_type: 'gb_local_bank', beneficiary_country: 'US' }).error, 'INVALID_PAYOUT_METHOD_TYPE');
+    assert.equal(payoutBodyProblem({ ...tokenBody(), payout_method_type: 'XX_stablecoin_ewallet' }).error, 'INVALID_PAYOUT_METHOD_TYPE');
   });
 
   test('currencies, countries, entity types, parties', () => {
@@ -128,6 +148,8 @@ describe('live payouts — disabled by default', () => {
       [payoutRequiredFields, { headers: live, query: { ...reqFieldsQuery(), env: 'live' } }],
       [payoutMethodTypes, { headers: live, query: { category: 'card', env: 'live' } }],
       [cardEligibility, { method: 'POST', headers: live, body: { env: 'live', card_id: 'card_abc', transaction_type: 'oct' } }],
+      [confirmPayout, { method: 'POST', headers: live, body: { env: 'live', id: 'payout_abc' } }],
+      [completePayout, { method: 'POST', headers: live, body: { env: 'live', id: 'payout_abc', amount: '200.00' } }],
     ];
     for (const [h, init] of calls) {
       const res = await run(h, init);
@@ -174,7 +196,7 @@ describe('payout handlers — sandbox', () => {
   useCleanEnv();
 
   test('preflight + method checks', async () => {
-    for (const [h, wrong] of [[createPayout, 'GET'], [retrievePayout, 'POST'], [payoutRequiredFields, 'POST'], [payoutMethodTypes, 'POST'], [cardEligibility, 'GET']]) {
+    for (const [h, wrong] of [[createPayout, 'GET'], [retrievePayout, 'POST'], [payoutRequiredFields, 'POST'], [payoutMethodTypes, 'POST'], [cardEligibility, 'GET'], [confirmPayout, 'GET'], [completePayout, 'GET']]) {
       const pre = await run(h, { method: 'OPTIONS' });
       assert.equal(pre.statusCode, 204);
       assert.equal(pre.headers['access-control-allow-headers'], 'Content-Type, X-PayBridge-Live-Token, X-PayBridge-Admin-Token, Idempotency-Key');
@@ -255,6 +277,12 @@ describe('api/payouts.js dispatcher (vercel.json rewrites land here)', () => {
     const wrong = await run(payouts, { method: 'GET', query: { op: 'card_eligibility' } });
     assert.equal(wrong.statusCode, 405);
   });
+  test('op=confirm and op=complete route to their handlers', async () => {
+    const c = await run(payouts, { method: 'POST', query: { op: 'confirm' }, body: { id: 'nope' } });
+    assert.equal(c.body.error, 'INVALID_ID');
+    const k = await run(payouts, { method: 'POST', query: { op: 'complete' }, body: { id: 'payout_abc' } });
+    assert.equal(k.body.error, 'INVALID_AMOUNT');
+  });
   test('op routes to the matching handler (retrieve validates its id)', async () => {
     const res = await run(payouts, { method: 'GET', query: { op: 'retrieve', id: 'not-a-payout' } });
     assert.equal(res.statusCode, 400);
@@ -319,5 +347,76 @@ describe('card eligibility', () => {
     assert.deepEqual(LIVE_ALLOWED_FIELDS['card-eligibility'], ['card_id', 'transaction_type']);
     assert.equal(liveGuardError('card-eligibility', tokenElig()), null);
     assert.equal(liveGuardError('card-eligibility', { card_number: '4111111111111111', transaction_type: 'oct' }).error, 'LIVE_RAW_CARD_FORBIDDEN');
+  });
+});
+
+/* Confirm Payout with FX — POST /v1/payouts/confirm/{payout} (4.2, U25-Tech)
+   and the sandbox-only Complete Payout — POST /v1/payouts/complete/{payout}/{amount}
+   (4.3, U26-Tech). */
+describe('confirm and complete payout', () => {
+  useCleanEnv();
+  const post = (h, body, headers = {}) => run(h, { method: 'POST', headers, body });
+
+  test('path builders: closed charset, nothing to encode', () => {
+    assert.deepEqual(confirmPayoutPath('payout_91ab'), { path: '/v1/payouts/confirm/payout_91ab' });
+    for (const bad of [undefined, '', 'payment_1', 'payout_91ab/../x', 'payout_zz', 42]) {
+      assert.equal(confirmPayoutPath(bad).error, 'INVALID_ID', String(bad));
+    }
+    assert.deepEqual(completePayoutPath('payout_91ab', '200.00'), { path: '/v1/payouts/complete/payout_91ab/200.00' });
+    assert.deepEqual(completePayoutPath('payout_91ab', 12.5), { path: '/v1/payouts/complete/payout_91ab/12.5' });
+    assert.equal(completePayoutPath('payout_x!', '1').error, 'INVALID_ID');
+    for (const bad of [undefined, '', '0', '-1', '1e3', '1/2', '1.2.3', 'abc', 0, -5, NaN, Infinity, '1.23456']) {
+      assert.equal(completePayoutPath('payout_91ab', bad).error, 'INVALID_AMOUNT', String(bad));
+    }
+  });
+
+  test('confirm, sandbox: bad id or extra field 400 before keys; valid → MISSING_KEYS', async () => {
+    assert.equal((await post(confirmPayout, {})).body.error, 'INVALID_ID');
+    assert.equal((await post(confirmPayout, { id: 'payment_abc' })).statusCode, 400);
+    assert.equal((await post(confirmPayout, { id: 'payout_abc', amount: '1' })).body.error, 'INVALID_BODY');
+    assert.equal((await post(confirmPayout, { profile: 'SC9', id: 'payout_abc' })).body.error, 'UNKNOWN_PROFILE');
+    const ok = await post(confirmPayout, { profile: 'SC2', id: 'payout_abc' });
+    assert.equal(ok.statusCode, 500);
+    assert.equal(ok.body.error, 'MISSING_KEYS');
+  });
+
+  test('confirm, live: off without the flag; with it, gate then refused (no allowlist)', async () => {
+    process.env.PAYBRIDGE_LIVE_TOKEN = LIVE_TOKEN;
+    const off = await post(confirmPayout, { env: 'live', id: 'payout_abc' }, live);
+    assert.equal(off.statusCode, 403);
+    assert.equal(off.body.error, 'LIVE_PAYOUTS_DISABLED');
+
+    process.env.LIVE_PAYOUTS_ENABLED = 'true';
+    assert.equal((await post(confirmPayout, { env: 'live', id: 'payout_abc' }, { 'x-paybridge-live-token': 'nope' })).statusCode, 401);
+    const extra = await post(confirmPayout, { env: 'live', id: 'payout_abc', ewallet: 'ewallet_x' }, live);
+    assert.equal(extra.body.error, 'LIVE_FIELD_NOT_ALLOWED');
+    const bare = await post(confirmPayout, { env: 'live', id: 'payout_abc' }, live);
+    assert.equal(bare.statusCode, 400);
+    assert.equal(bare.body.error, 'LIVE_FIELD_NOT_ALLOWED');
+  });
+
+  test('complete, sandbox: validates id, amount and body; valid → MISSING_KEYS', async () => {
+    assert.equal((await post(completePayout, { amount: '1' })).body.error, 'INVALID_ID');
+    assert.equal((await post(completePayout, { id: 'payout_abc' })).body.error, 'INVALID_AMOUNT');
+    assert.equal((await post(completePayout, { id: 'payout_abc', amount: '1e3' })).body.error, 'INVALID_AMOUNT');
+    assert.equal((await post(completePayout, { id: 'payout_abc', amount: '1', currency: 'GBP' })).body.error, 'INVALID_BODY');
+    const ok = await post(completePayout, { profile: 'SC3', id: 'payout_abc', amount: '200.00' });
+    assert.equal(ok.statusCode, 500);
+    assert.equal(ok.body.error, 'MISSING_KEYS');
+  });
+
+  test('complete never runs in live — not even with the flag and a valid token', async () => {
+    process.env.PAYBRIDGE_LIVE_TOKEN = LIVE_TOKEN;
+    process.env.LIVE_PAYOUTS_ENABLED = 'true';
+    const res = await post(completePayout, { env: 'live', id: 'payout_abc', amount: '0.01' }, live);
+    assert.equal(res.statusCode, 403);
+    assert.equal(res.body.error, 'SANDBOX_ONLY');
+    assert.equal(LIVE_ALLOWED_FIELDS['complete-payout'], undefined, 'no live allowlist: fails closed');
+  });
+
+  test('confirm has no live allowlist: fails closed (id cannot prove the cap)', () => {
+    assert.equal(LIVE_ALLOWED_FIELDS['confirm-payout'], undefined);
+    assert.equal(liveGuardError('confirm-payout', {}).error, 'LIVE_FIELD_NOT_ALLOWED');
+    assert.equal(liveGuardError('confirm-payout', { payout_amount: '1' }).error, 'LIVE_FIELD_NOT_ALLOWED');
   });
 });
